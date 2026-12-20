@@ -3,11 +3,11 @@ from __future__ import annotations
 import logging
 
 import anyio
-from fastapi import Depends, FastAPI, Request
+from fastapi import Depends, FastAPI, Request, Query
 
 from config import Settings
 from security import Principal, TokenVerifier
-from streaming import build_audio_response, resolve_track
+from streaming import build_audio_response, resolve_user_track, resolve_track
 
 
 def create_app(settings: Settings | None = None, verifier: TokenVerifier | None = None) -> FastAPI:
@@ -28,8 +28,16 @@ def create_app(settings: Settings | None = None, verifier: TokenVerifier | None 
 
     @app.api_route("/api/audio/{track_id}", methods=["GET", "HEAD"])
     async def stream_audio(track_id: str, request: Request,
-                           principal: Principal = Depends(require_scope)):
-        track = await anyio.to_thread.run_sync(resolve_track, settings.persist_folder if x else settings.workspaces_folder.resolve(owner), track_id)
+                           principal: Principal = Depends(require_scope),
+                           persist: bool = Query(True, description="read from persistent storage"),
+                           ):
+        if persist:  # persist/<name>
+            track = await anyio.to_thread.run_sync(
+                resolve_track, settings.persist_folder, track_id)
+        else:  # workspaces/<sub>/<name>
+            track = await anyio.to_thread.run_sync(
+                resolve_user_track, settings.workspaces_folder, principal.subject, track_id)
+
         logging.getLogger("audio.access").info(
             "sub=%s track=%s range=%s", principal.subject, track_id, request.headers.get("range"))
         return build_audio_response(request, track, settings.chunk_size)

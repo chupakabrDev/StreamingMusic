@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import re
+import uuid
 from dataclasses import dataclass
 from datetime import timezone
 from email.utils import formatdate, parsedate_to_datetime
@@ -41,26 +42,40 @@ class Track:
         return formatdate(self.mtime_ns / 1e9, usegmt=True)
 
 
-def resolve_track(folder: Path, track_id: str) -> Track:
+def resolve_track(root: Path, track_id: str) -> Track:
     """track_id = имя файла в audio_root. Защита от path traversal и симлинков наружу."""
     not_found = HTTPException(404, "track not found")
+    root = root.resolve()
     if not _TRACK_ID.fullmatch(track_id):
         raise not_found
-
     media_type = MEDIA_TYPES.get(Path(track_id).suffix.lower())
     if media_type is None:
         raise not_found
-
     try:
-        path = (folder / track_id).resolve(strict=True)
+        path = (root / track_id).resolve(strict=True)
     except (FileNotFoundError, OSError):
         raise not_found
-
-    if not path.is_relative_to(folder) or not path.is_file():
+    if not path.is_relative_to(root) or not path.is_file():
         raise not_found
     st = path.stat()
-
     return Track(path, st.st_size, st.st_mtime_ns, media_type)
+
+
+def resolve_user_track(base: Path, sub: str, track_id: str) -> Track:
+    """Файл из личной папки пользователя: <base>/<sub-uuid>/<track_id>.
+
+    sub должен быть UUID (Keycloak), в путь идёт только каноническая форма
+    (нижний регистр, с дефисами): никаких `..`, слэшей и подмены регистром.
+    """
+    try:
+        owner = str(uuid.UUID(sub))
+    except (ValueError, AttributeError, TypeError):
+        raise HTTPException(403, "invalid subject")
+    base = base.resolve()
+    root = (base / owner).resolve()
+    if not root.is_relative_to(base):          # симлинк пользовательской папки наружу
+        raise HTTPException(404, "track not found")
+    return resolve_track(root, track_id)       # внутри — тот же whitelist и проверка симлинков
 
 
 # ---------------------------------------------------------------- Range
@@ -81,15 +96,12 @@ def parse_range(header: str, size: int) -> tuple[int, int] | None:
     unit, _, spec = header.partition("=")
     if unit.strip().lower() != "bytes":
         return None
-
     spec = spec.strip()
     if "," in spec:
         return None
-
     m = _RANGE.fullmatch(spec)
     if not m or spec == "-":
         return None
-
     first, last = m.groups()
 
     if first == "":                      # suffix: последние N байт
@@ -101,11 +113,9 @@ def parse_range(header: str, size: int) -> tuple[int, int] | None:
     start = int(first)
     if last and int(last) < start:       # синтаксически невалидный диапазон
         return None
-
     if start >= size:
         raise RangeNotSatisfiable
     end = min(int(last), size - 1) if last else size - 1
-
     return start, end
 
 
