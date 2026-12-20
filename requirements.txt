@@ -1,0 +1,4 @@
+fastapi>=0.115
+hypercorn[h3]>=0.17
+PyJWT[crypto]>=2.9
+anyio>=4.4
