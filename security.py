@@ -21,8 +21,6 @@ log = logging.getLogger("audio.security")
 @dataclass(frozen=True)
 class Principal:
     subject: str
-    scopes: frozenset[str]
-    roles: frozenset[str]
     claims: dict[str, Any] = field(repr=False)
 
 
@@ -45,32 +43,6 @@ class AuthError(HTTPException):
         )
 
 
-def _extract_scopes(claims: dict[str, Any]) -> frozenset[str]:
-    scopes: set[str] = set()
-    raw = claims.get("scope")          # RFC 9068: строка через пробел
-    if isinstance(raw, str):
-        scopes.update(raw.split())
-    scp = claims.get("scp")            # Okta/Azure AD: список или строка
-    if isinstance(scp, str):
-        scopes.update(scp.split())
-    elif isinstance(scp, list):
-        scopes.update(str(s) for s in scp)
-    return frozenset(scopes)
-
-
-def _extract_roles(claims: dict[str, Any], client_id: str) -> frozenset[str]:
-    """Keycloak: realm_access.roles + resource_access.<client_id>.roles."""
-    roles: set[str] = set()
-    realm = claims.get("realm_access")
-    if isinstance(realm, dict) and isinstance(realm.get("roles"), list):
-        roles.update(str(r) for r in realm["roles"])
-    res = claims.get("resource_access")
-    client = res.get(client_id) if isinstance(res, dict) else None
-    if isinstance(client, dict) and isinstance(client.get("roles"), list):
-        roles.update(str(r) for r in client["roles"])
-    return frozenset(roles)
-
-
 class TokenVerifier:
     def __init__(self, settings: Settings, jwks_client: Any | None = None):
         self._s = settings
@@ -86,10 +58,9 @@ class TokenVerifier:
             token,
             signing_key.key,
             algorithms=list(self._s.algorithms),
-            audience=self._s.audience,
             issuer=self._s.issuer,
             leeway=self._s.leeway_seconds,
-            options={"require": ["exp", "iss", "sub", "aud"]},
+            options={"require": ["exp", "iss", "sub"], "verify_aud": False},
         )
 
     async def authenticate(self, authorization: str | None) -> Principal:
@@ -114,14 +85,4 @@ class TokenVerifier:
             log.warning("JWT rejected: typ=%r, expected %r", claims.get("typ"), self._s.expected_typ)
             raise AuthError(401, "invalid_token")
 
-        principal = Principal(
-            subject=str(claims["sub"]),
-            scopes=_extract_scopes(claims),
-            roles=_extract_roles(claims, self._s.audience),
-            claims=claims,
-        )
-        if self._s.required_scope and self._s.required_scope not in principal.scopes:
-            raise AuthError(403, "insufficient_scope", scope=self._s.required_scope)
-        if self._s.required_role and self._s.required_role not in principal.roles:
-            raise AuthError(403, "insufficient_scope")
-        return principal
+        return Principal(subject=str(claims["sub"]), claims=claims)
