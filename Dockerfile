@@ -13,17 +13,16 @@ WORKDIR /app
 COPY requirements.txt .
 RUN pip install -r requirements.txt
 
-COPY audio_service ./audio_service
-COPY run.py .
+COPY *.py ./
 
 RUN useradd --system --uid 10001 --no-create-home app && mkdir /audio
 USER app
 
 # 8000/tcp: plain HTTP за reverse proxy (Traefik).
 # Для режима с TLS_CERT_FILE/TLS_KEY_FILE дополнительно публикуйте PORT как tcp и udp.
-EXPOSE 800
+EXPOSE 8000
 
 HEALTHCHECK --interval=30s --timeout=3s --start-period=5s --retries=3 \
     CMD python -c "import os,urllib.request; urllib.request.urlopen('http://127.0.0.1:%s/healthz' % os.environ['PORT'], timeout=2)"
 
-CMD ["python", "run.py"]
+CMD ["python", "main.py"]
