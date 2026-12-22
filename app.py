@@ -31,6 +31,7 @@ def create_app(settings: Settings | None = None, verifier: TokenVerifier | None 
                            principal: Principal = Depends(require_scope),
                            persist: bool = Query(True, description="read from persistent storage"),
                            ):
+        if track_id.isdigit(): track_id = track_id + ".mp3"
         if persist:  # persist/<name>
             track = await anyio.to_thread.run_sync(
                 resolve_track, settings.persist_folder, track_id)
